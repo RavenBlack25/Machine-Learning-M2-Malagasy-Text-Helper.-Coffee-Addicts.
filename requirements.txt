@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+morfessor
+nltk
+python-Levenshtein
+requests
+beautifulsoup4
