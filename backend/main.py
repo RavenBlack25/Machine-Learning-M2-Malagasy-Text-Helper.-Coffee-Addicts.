@@ -7,10 +7,11 @@ from morphologie import get_root
 
 app = FastAPI(title="API Editeur Malgache")
 
-# Autoriser les requêtes depuis le frontend
+# Middleware CORS — doit être avant les routes
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )

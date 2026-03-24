@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="mg">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Éditeur Malagasy</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #f0f4f8;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px 20px;
+            min-height: 100vh;
+        }
+
+        h1 {
+            color: #2d3748;
+            margin-bottom: 8px;
+            font-size: 28px;
+        }
+
+        p.subtitle {
+            color: #718096;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .editor-container {
+            width: 100%;
+            max-width: 800px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+            padding: 24px;
+        }
+
+        #editor {
+            width: 100%;
+            min-height: 200px;
+            font-size: 18px;
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            outline: none;
+            line-height: 1.8;
+            resize: vertical;
+        }
+
+        #editor:focus { border-color: #667eea; }
+
+        /* Suggestions de suite */
+        .suggestions-bar {
+            display: flex;
+            gap: 10px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+            min-height: 40px;
+        }
+
+        .suggestion-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.2s;
+        }
+
+        .suggestion-btn:hover { background: #5a67d8; }
+
+        /* Panel racine */
+        .root-panel {
+            margin-top: 20px;
+            padding: 16px;
+            background: #f7fafc;
+            border-radius: 8px;
+            border-left: 4px solid #48bb78;
+            display: none;
+        }
+
+        .root-panel h3 {
+            color: #2d3748;
+            margin-bottom: 8px;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .root-info { display: flex; gap: 20px; flex-wrap: wrap; }
+
+        .root-item {
+            background: white;
+            padding: 8px 14px;
+            border-radius: 6px;
+            font-size: 14px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+        }
+
+        .root-item span { font-weight: bold; color: #48bb78; }
+
+        /* Mots erronés */
+        .error-panel {
+            margin-top: 16px;
+            padding: 16px;
+            background: #fff5f5;
+            border-radius: 8px;
+            border-left: 4px solid #fc8181;
+            display: none;
+        }
+
+        .error-panel h3 {
+            color: #c53030;
+            margin-bottom: 10px;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .error-word {
+            display: inline-block;
+            margin: 4px;
+            padding: 6px 12px;
+            background: white;
+            border-radius: 6px;
+            font-size: 14px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+        }
+
+        .error-word .word { 
+            color: #e53e3e; 
+            text-decoration: underline wavy #e53e3e;
+            font-weight: bold;
+        }
+
+        .error-word .corrections { 
+            color: #718096; 
+            font-size: 12px; 
+            margin-left: 6px;
+        }
+
+        .status {
+            margin-top: 12px;
+            font-size: 12px;
+            color: #a0aec0;
+            text-align: right;
+        }
+    </style>
+</head>
+<body>
+
+    <h1> Éditeur Malagasy</h1>
+    <p class="subtitle">Correction orthographique • Suggestions</p>
+
+    <div class="editor-container">
+
+        <!-- Éditeur -->
+        <textarea 
+            id="editor" 
+            placeholder="Eto ny manoratra ny lahatsoratra"
+            spellcheck="false"
+        ></textarea>
+
+        <!-- Barre de suggestions -->
+        <div class="suggestions-bar" id="suggestionsBar">
+            <span style="color:#a0aec0; font-size:14px;">Suggestions...</span>
+        </div>
+
+        <!-- Panel erreurs -->
+        <div class="error-panel" id="errorPanel">
+            <h3> Mots non reconnus</h3>
+            <div id="errorList"></div>
+        </div>
+
+        <!-- Panel racine -->
+        <div class="root-panel" id="rootPanel">
+            <h3> Analyse morphologique</h3>
+            <div class="root-info" id="rootInfo"></div>
+        </div>
+
+        <div class="status" id="status"></div>
+    </div>
+
+<script>
+    const API = "http://127.0.0.1:8000";
+    const editor = document.getElementById("editor");
+    const suggestionsBar = document.getElementById("suggestionsBar");
+    const errorPanel = document.getElementById("errorPanel");
+    const errorList = document.getElementById("errorList");
+    const rootPanel = document.getElementById("rootPanel");
+    const rootInfo = document.getElementById("rootInfo");
+    const status = document.getElementById("status");
+
+    let checkTimeout = null;
+    let suggestTimeout = null;
+
+    // ── Correction orthographique (déclenché après 800ms d'inactivité)
+    async function checkSpelling(text) {
+        if (!text.trim()) {
+            errorPanel.style.display = "none";
+            return;
+        }
+        try {
+            const res = await fetch(`${API}/api/check`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({text})
+            });
+            const data = await res.json();
+
+            if (Object.keys(data.errors).length === 0) {
+                errorPanel.style.display = "none";
+            } else {
+                errorPanel.style.display = "block";
+                errorList.innerHTML = "";
+                for (const [word, corrections] of Object.entries(data.errors)) {
+                    const div = document.createElement("div");
+                    div.className = "error-word";
+                    div.innerHTML = `
+                        <span class="word">${word}</span>
+                        <span class="corrections">→ ${corrections.length > 0 ? corrections.join(", ") : "aucune suggestion"}</span>
+                    `;
+                    errorList.appendChild(div);
+                }
+            }
+        } catch(e) {
+            status.textContent = " Impossible de joindre l'API";
+        }
+    }
+
+    // ── Suggestions de suite (dernier mot tapé)
+    async function getSuggestions(lastWord) {
+        if (!lastWord) {
+            suggestionsBar.innerHTML = '<span style="color:#a0aec0; font-size:14px;">Suggestions...</span>';
+            return;
+        }
+        try {
+            const res = await fetch(`${API}/api/suggest`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({word: lastWord})
+            });
+            const data = await res.json();
+
+            if (data.suggestions.length === 0) {
+                suggestionsBar.innerHTML = '<span style="color:#a0aec0; font-size:14px;">Aucune suggestion</span>';
+            } else {
+                suggestionsBar.innerHTML = "";
+                data.suggestions.forEach(word => {
+                    const btn = document.createElement("button");
+                    btn.className = "suggestion-btn";
+                    btn.textContent = word;
+                    btn.onclick = () => {
+                        editor.value += " " + word;
+                        editor.focus();
+                        triggerAll();
+                    };
+                    suggestionsBar.appendChild(btn);
+                });
+            }
+        } catch(e) {}
+    }
+
+    // ── Analyse morphologique (double-clic sur un mot)
+    async function analyzeWord(word) {
+        if (!word) return;
+        try {
+            const res = await fetch(`${API}/api/root`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({word})
+            });
+            const data = await res.json();
+
+            rootPanel.style.display = "block";
+            rootInfo.innerHTML = `
+                <div class="root-item">Mot : <span>${data.mot}</span></div>
+                <div class="root-item">Racine : <span>${data.racine}</span></div>
+                <div class="root-item">Préfixe : <span>${data.prefixe || "—"}</span></div>
+                <div class="root-item">Suffixe : <span>${data.suffixe || "—"}</span></div>
+                <div class="root-item">Segments : <span>${data.segments_morfessor.join(" + ")}</span></div>
+            `;
+        } catch(e) {}
+    }
+
+    function triggerAll() {
+        const text = editor.value;
+        const words = text.trim().split(/\s+/);
+        const lastWord = words[words.length - 1].replace(/[.,;:!?]/g, "");
+
+        clearTimeout(checkTimeout);
+        clearTimeout(suggestTimeout);
+
+        suggestTimeout = setTimeout(() => getSuggestions(lastWord), 300);
+        checkTimeout = setTimeout(() => {
+            checkSpelling(text);
+            status.textContent = ` Analysé — ${words.length} mot(s)`;
+        }, 800);
+    }
+
+    editor.addEventListener("input", triggerAll);
+
+    // Double-clic pour analyser un mot
+    editor.addEventListener("dblclick", () => {
+        const text = editor.value;
+        const pos = editor.selectionStart;
+        const left = text.lastIndexOf(" ", pos - 1) + 1;
+        const right = text.indexOf(" ", pos);
+        const word = text.slice(left, right === -1 ? text.length : right).replace(/[.,;:!?]/g, "");
+        analyzeWord(word);
+    });
+</script>
+
+</body>
+</html>
